@@ -7664,17 +7664,30 @@ static unsigned __stdcall LLMThreadProc(void* param) {
     //   prompt 里明确"可以顺势接上刚才的话题，但不许重复原话"。
     //   这样既不会像全量历史那样把它带成复读，也不会像全清那样机械搭话。
     if (proactive) {
-        // 结合时段、当前动作、陪伴时长拼一句自然的开场指令
+        // 结合时段、当前动作拼一句自然的开场指令
         std::wstring state;
         if (g_bDragging)                    state = L"你正被主人拖来拖去";
         else if (g_currentState == AnimState::Run)   state = L"你正在跑动";
         else if (g_currentState == AnimState::Think) state = L"你正在发呆思考";
         else                                state = L"你正安静地待在桌面上";
-        wchar_t hours[48];
-        int hm = (int)(g_stat.totalSeconds / 3600.0);
-        swprintf(hours, 48, L"已经陪了主人 %d 小时", hm);
+        // 沉默时长以「距上次真实互动」为准，而不是累计陪伴时长。
+        // 累计陪伴时长只代表程序开了多久、与用户是否回复无关；把它当成
+        // 「没理你的时长」，即使刚聊过也会被说成「四小时没回复」。
+        std::wstring idleHint;
+        const ULONGLONG nowP = GetTickCount64();
+        if (g_lastUserInputMs != 0 && nowP > g_lastUserInputMs) {
+            const ULONGLONG idleSec = (nowP - g_lastUserInputMs) / 1000;
+            if (idleSec >= 300) {   // 只有明显沉默才提，刚聊完不提
+                wchar_t buf[64];
+                if (idleSec >= 3600)
+                    swprintf(buf, 64, L"主人大约 %d 小时没来找你说话了", (int)(idleSec / 3600));
+                else
+                    swprintf(buf, 64, L"主人大约 %d 分钟没来找你说话了", (int)(idleSec / 60));
+                idleHint = std::wstring(buf) + L"，";
+            }
+        }
         userInput = std::wstring(L"【主动搭话】现在是") + TimeOfDayLabel() + L"，" + state + L"，"
-            + hours + L"。主人有一阵子没理你了。请主动开口说一句话，自然一点、贴合当下的时间和你正在做的事，"
+            + idleHint + L"请主动开口说一句话，自然一点、贴合当下的时间和你正在做的事，"
             + L"可以关心主人、撒个娇、分享一个念头或问个小问题；不要提到『主动搭话』或『系统』这类字眼，"
             + L"就像你真的突然想说话一样。仍然严格按 JSON 格式回复（zh/ja/emotion）。";
         // 主动搭话带最近 1-2 轮对话摘要（截断到 400 字以内），而不是全量历史
